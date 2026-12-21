@@ -226,15 +226,28 @@ func (h *ChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, nex
 		}
 	}
 
+	// Every path below denies: none calls next. Headers only choose which
+	// denial a request gets.
 	if isWebSocketOrSSE(r) {
 		setOutcomeReason(r, "failed", reasonStream, src)
+		setAnswer(r, answerStreamError, answerReasonStream)
 		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return nil
 	}
-	if isLikelyAPIClient(r) {
-		setOutcomeReason(r, "failed", reasonAPI, src)
+	ans := classifyChallenge(r)
+	if ans.plain {
+		if divertedReason(ans.reason) {
+			// Got the page before: keeps a page's issued/other.
+			setOutcomeReason(r, "issued", reasonOther, src)
+		} else {
+			// Recorded as failed/api (stored not_shown_api), as before.
+			setOutcomeReason(r, "failed", reasonAPI, src)
+		}
+		setAnswer(r, answerPlainError, ans.reason)
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Vary", challengeVary)
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = w.Write([]byte(`{"error":"challenge_required","retry_after":30}`))
 		return nil
@@ -245,6 +258,7 @@ func (h *ChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, nex
 	} else {
 		setOutcomeReason(r, "issued", reasonOther, src)
 	}
+	setAnswer(r, answerPage, ans.reason)
 	now := time.Now()
 	ret := safeReturn(r.URL.RequestURI())
 	tok := issuePassChallengeSource(h.app.Secret(), h.app.PassPolicy(), ip, r.UserAgent(), ret, now.Add(challengeTokenTTL), h.tokenSource())
@@ -260,6 +274,7 @@ func (h *ChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, nex
 	body := renderChallengePage(tok, h.app.Difficulty(), h.app.VerifyPath(), r.URL.RequestURI(), defaultChallengeTimeoutMs, fb)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Vary", challengeVary)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(body))
 	return nil
@@ -428,13 +443,15 @@ func isBrowserFormPost(r *http.Request) bool {
 	return err == nil && mt == "application/x-www-form-urlencoded"
 }
 
-// setOutcome sets the outcome and its source and clears the reason. All three
-// vars are written on every outcome, so a second handler in the same request
-// never leaves a stale one (an earlier failure's reason beside a later pass).
+// setOutcome sets the outcome and its source and clears the reason and the
+// answer vars. All of them are written on every outcome, so a second handler
+// in the same request never leaves a stale one (an earlier failure's reason
+// beside a later pass).
 func setOutcome(r *http.Request, outcome, source string) {
 	caddyhttp.SetVar(r.Context(), outcomeVarKey, outcome)
 	caddyhttp.SetVar(r.Context(), sourceVarKey, source)
 	caddyhttp.SetVar(r.Context(), reasonVarKey, nil) // nil deletes the var
+	clearAnswer(r)
 }
 
 // setOutcomeReason sets the outcome, its source and the reason recorded beside it.
@@ -471,10 +488,24 @@ func safeReturn(ret string) string {
 }
 
 // isPrefetch reports a speculative fetch (Sec-Purpose: prefetch, possibly
-// with prerender, or the older Purpose: prefetch) that the visitor may never see.
+// with prerender, or prerender alone, or the older Purpose: prefetch) that
+// the visitor may never see. Either header counts when it contains prefetch
+// or prerender, case ignored.
 func isPrefetch(r *http.Request) bool {
-	return strings.Contains(strings.ToLower(r.Header.Get("Sec-Purpose")), "prefetch") ||
-		strings.EqualFold(r.Header.Get("Purpose"), "prefetch")
+	v := purposeValues(r)
+	return strings.Contains(v, "prefetch") || strings.Contains(v, "prerender")
+}
+
+// isPrerender reports a prerender (Sec-Purpose: prefetch;prerender, or
+// prerender in either header, case ignored), which keeps the page.
+func isPrerender(r *http.Request) bool {
+	return strings.Contains(purposeValues(r), "prerender")
+}
+
+// purposeValues is every line of Sec-Purpose and Purpose, lowercased and
+// joined, so a token on a second header line still counts.
+func purposeValues(r *http.Request) string {
+	return strings.ToLower(strings.Join(append(r.Header.Values("Sec-Purpose"), r.Header.Values("Purpose")...), ","))
 }
 
 func isWebSocketOrSSE(r *http.Request) bool {
@@ -486,6 +517,8 @@ func isWebSocketOrSSE(r *http.Request) bool {
 
 // isLikelyAPIClient flags requests that won't run JS. Conservative — only
 // diverts obvious non-document requests so real browsers always get the page.
+// Edge Verify uses it; the challenge handler applies the same two rules first
+// in classifyChallenge.
 func isLikelyAPIClient(r *http.Request) bool {
 	if m := r.Header.Get("Sec-Fetch-Mode"); m == "cors" || m == "no-cors" {
 		if d := r.Header.Get("Sec-Fetch-Dest"); d != "" && d != "document" {
