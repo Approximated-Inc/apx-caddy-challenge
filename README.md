@@ -25,9 +25,11 @@ Stateless server-side (the cookie is the proof — no challenge table).
 3. The verify endpoint re-checks the signed challenge token (signature, expiry,
    client-prefix) and the PoW (against the server's configured difficulty), sets
    the `apx-challenge` cookie, and 303-redirects to the original URL.
-4. Non-browser clients (CORS fetches / non-HTML Accept) get `429
-   {"error":"challenge_required","retry_after":30}`; WebSocket/SSE get `503
-   Retry-After: 30`.
+4. Background requests (cross-site CORS fetches, non-HTML Accept,
+   prefetches, script and same-site sub-requests; see "Which answer" below)
+   get the plain error, `429 {"error":"challenge_required","retry_after":30}`
+   with `Cache-Control: private, no-store`; WebSocket/SSE get `503
+   Retry-After: 30`. Neither reaches the origin.
 
 The handler sets the `apx_challenge_outcome` request var
 (`issued | passed | passed_fallback | passed_recently | failed`) for the
@@ -44,9 +46,9 @@ the reason.
 
 | Outcome | Reason | When |
 |---|---|---|
-| `issued` | `document` | Page served to a request that is not HEAD, not a prefetch, and has `Sec-Fetch-Dest: document` or an `Accept` containing `text/html` (the fallback's document test) |
-| `issued` | `other` | Page served to anything else: HEAD, `Accept: */*`, subresources, prefetches (`Sec-Purpose: prefetch`, `Purpose: prefetch`) |
-| `failed` | `api` | 429 to a likely API client: no page shown |
+| `issued` | `document` | Page served to a request that is not HEAD and has `Sec-Fetch-Dest: document` or an `Accept` containing `text/html` (the fallback's document test) |
+| `issued` | `other` | Page served to anything else, for example HEAD or `Accept: */*` |
+| `failed` | `api` | 429 plain error to a background request: no page shown (every `plain_error` answer below) |
 | `failed` | `stream` | 503 to WebSocket or SSE: no page shown |
 | `failed` | `token` | Verify: token missing, malformed or not signed by this cluster (also the fallback token) |
 | `failed` | `expired` | Verify: authentic token past its life (5 minutes, or 10 for the fallback token) |
@@ -65,6 +67,54 @@ Other passes set no reason. A pass cookie earned through the fallback carries
 `"f":true` in its signed body, kept across rolling renewal. Older images
 ignore the key and accept the cookie; cookies without it, including every
 cookie minted by an older image, are treated as solved.
+
+### Which answer a challenged request gets
+
+A request without a valid pass cookie gets one of three answers, and none
+reaches the origin. The handler records which, and why, in request vars
+beside the outcome. They never change `apx_challenge_outcome` or
+`apx_challenge_reason`: every plain error is still `failed`/`api` (stored
+`not_shown_api`) and every page `issued`/`document` or `issued`/`other`.
+
+| Var | Values |
+|---|---|
+| `apx_challenge_answer` | `page` (200 challenge page), `plain_error` (429), `stream_error` (503) |
+| `apx_challenge_answer_reason` | the reason below |
+| `apx_challenge_fetch_mode` | raw `Sec-Fetch-Mode`, `""` when absent |
+| `apx_challenge_fetch_dest` | raw `Sec-Fetch-Dest`, `""` when absent |
+| `apx_challenge_fetch_site` | raw `Sec-Fetch-Site`, `""` when absent |
+| `apx_challenge_prefetch` | `true` when `Sec-Purpose` or `Purpose` contains `prefetch` (case ignored), else `false` |
+
+The three raw headers are client-supplied, so each is cut at 32 bytes and
+any byte outside visible ASCII becomes `?`. A pass or a verify outcome
+clears all six vars.
+
+The plain error goes to the first rule that matches, in this order. The
+first two predate the reason, so a later reason always marks a request
+that used to get the page.
+
+| Answer | Reason | When |
+|---|---|---|
+| `plain_error` | `fetch_dest_non_document` | `Sec-Fetch-Mode` is `cors` or `no-cors` and `Sec-Fetch-Dest` is present and not `document` |
+| `plain_error` | `accept_not_html` | `Accept` is present without `text/html` or `*/*` |
+| `plain_error` | `prefetch` | `Sec-Purpose` or `Purpose` contains `prefetch` (prefetch and prerender). A failed prefetch is dropped and the browser's real navigation gets the page |
+| `plain_error` | `script_marked` | `X-Requested-With: XMLHttpRequest` (case ignored; an Android WebView's app-name value does not count), or `Sec-Fetch-Dest` is `script`, `style`, `image`, `font` or `empty` |
+| `plain_error` | `same_site` | `Sec-Fetch-Site` is `same-origin` or `same-site`, `Sec-Fetch-Dest` is present and not `document`, and `Sec-Fetch-Mode` is not `navigate` (a frame keeps the page, so a visitor can solve it there) |
+| `page` | `head` | HEAD |
+| `page` | `no_fetch_metadata` | No `Sec-Fetch-Mode`, `-Dest` or `-Site` |
+| `page` | `navigate_document` | `Sec-Fetch-Dest: document`, or `Sec-Fetch-Mode: navigate` without a destination |
+| `page` | `navigate_nested` | `Sec-Fetch-Mode: navigate` into a frame (`iframe`, `frame`, `embed`, `object`, ...) |
+| `page` | `other` | Anything else |
+| `stream_error` | `websocket_sse` | WebSocket upgrade or `Accept: text/event-stream` |
+
+Headers only choose between denials. A forged header earns a client the
+plain error at most: no challenge token, no fallback cookie, no recorded
+page issue and no pass. A client could already get the plain error before
+these rules by sending `Sec-Fetch-Mode: cors` with any non-document
+`Sec-Fetch-Dest`, so the newer rules open nothing new. Both the page and the
+plain error carry `Cache-Control: private, no-store` and a `Vary` naming
+every header the choice reads, so no cache can serve one in place of the
+other.
 
 ### Source attribution
 

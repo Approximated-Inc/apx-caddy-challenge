@@ -256,7 +256,7 @@ func TestRollingRenewalKeepsFallbackProvenance(t *testing.T) {
 	require.True(t, pc.Fallback)
 }
 
-func TestPrefetchIsIssuedOther(t *testing.T) {
+func TestPrefetchGetsThePlainError(t *testing.T) {
 	for _, hdr := range []map[string]string{
 		{"Sec-Purpose": "prefetch"},
 		{"Sec-Purpose": "prefetch;prerender"},
@@ -268,10 +268,10 @@ func TestPrefetchIsIssuedOther(t *testing.T) {
 		for k, v := range hdr {
 			r.Header.Set(k, v)
 		}
-		require.Equal(t, http.StatusOK, serveReq(t, newHandler(), r).Code)
+		require.Equal(t, http.StatusTooManyRequests, serveReq(t, newHandler(), r).Code)
 		outcome, reason := outcomeAndReason(r)
-		require.Equal(t, "issued", outcome)
-		require.Equal(t, reasonOther, reason, "%v", hdr)
+		require.Equal(t, "failed", outcome)
+		require.Equal(t, reasonAPI, reason, "%v", hdr)
 	}
 }
 
