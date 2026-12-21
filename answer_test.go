@@ -74,8 +74,11 @@ var answerCases = []struct {
 	{"same-origin fetch for html (htmx)", "GET", map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "same-origin", "Sec-Fetch-Dest": "empty", "Sec-Fetch-Site": "same-origin"}, false, answerPlainError, answerReasonScriptMarked},
 	{"style without a mode", "GET", map[string]string{"Accept": "text/css,*/*", "Sec-Fetch-Dest": "style"}, false, answerPlainError, answerReasonScriptMarked},
 	{"font", "GET", map[string]string{"Accept": "*/*", "Sec-Fetch-Dest": "font"}, false, answerPlainError, answerReasonScriptMarked},
-	{"forged image dest on a navigation", "GET", map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "none"}, true, answerPlainError, answerReasonScriptMarked},
-	{"forged XHR marker on a navigation", "GET", map[string]string{"Accept": "text/html", "X-Requested-With": "XMLHttpRequest", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, true, answerPlainError, answerReasonScriptMarked},
+	{"image dest with a navigate mode keeps the page", "GET", map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "none"}, true, answerPage, answerReasonNavigateNested},
+	{"XHR marker added to a navigation keeps the page", "GET", map[string]string{"Accept": "text/html", "X-Requested-With": "XMLHttpRequest", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "none"}, false, answerPage, answerReasonNavigateDocument},
+	{"XHR marker on a document dest without a mode keeps the page", "GET", map[string]string{"Accept": "text/html", "X-Requested-With": "XMLHttpRequest", "Sec-Fetch-Dest": "document"}, false, answerPage, answerReasonNavigateDocument},
+	{"XHR marker on a same-origin iframe keeps the page", "GET", map[string]string{"Accept": "text/html", "X-Requested-With": "XMLHttpRequest", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonNavigateNested},
+	{"XHR marker on an iframe dest without a mode keeps the page", "GET", map[string]string{"Accept": "text/html", "X-Requested-With": "XMLHttpRequest", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonNavigateNested},
 	{"same-origin worker", "GET", map[string]string{"Accept": "*/*", "Sec-Fetch-Mode": "same-origin", "Sec-Fetch-Dest": "worker", "Sec-Fetch-Site": "same-origin"}, false, answerPlainError, answerReasonSameSite},
 	{"same-site manifest without a mode", "GET", map[string]string{"Accept": "*/*", "Sec-Fetch-Dest": "manifest", "Sec-Fetch-Site": "same-site"}, true, answerPlainError, answerReasonSameSite},
 	// page

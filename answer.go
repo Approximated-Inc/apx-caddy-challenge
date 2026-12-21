@@ -39,7 +39,7 @@ const (
 	answerReasonFetchDestNonDocument = "fetch_dest_non_document" // Sec-Fetch-Mode cors or no-cors, Sec-Fetch-Dest present and not document
 	answerReasonAcceptNotHTML        = "accept_not_html"         // Accept present, without text/html or */*
 	answerReasonPrefetch             = "prefetch"                // Sec-Purpose or Purpose contains prefetch or prerender
-	answerReasonScriptMarked         = "script_marked"           // X-Requested-With: XMLHttpRequest, or Sec-Fetch-Dest script|style|image|font|empty
+	answerReasonScriptMarked         = "script_marked"           // X-Requested-With: XMLHttpRequest, or Sec-Fetch-Dest script|style|image|font|empty; never a navigation
 	answerReasonSameSite             = "same_site"               // Sec-Fetch-Site same-origin or same-site, Sec-Fetch-Dest present and not document, not a frame
 	// page
 	answerReasonHead             = "head"              // HEAD request
@@ -107,7 +107,11 @@ func classifyChallenge(r *http.Request) challengeAnswer {
 	if isPrefetch(r) {
 		return challengeAnswer{true, answerReasonPrefetch}
 	}
-	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Requested-With")), "XMLHttpRequest") || scriptMarkedDests[dest] {
+	// A navigation keeps the page over a script marker: a proxy or extension
+	// can add X-Requested-With to every request, and a visitor must still be
+	// able to solve the challenge it navigated to.
+	navigation := mode == "navigate" || dest == "document" || frameDests[dest]
+	if !navigation && (strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Requested-With")), "XMLHttpRequest") || scriptMarkedDests[dest]) {
 		return challengeAnswer{true, answerReasonScriptMarked}
 	}
 	// Same-site sub-requests. A frame keeps the page, by destination or by

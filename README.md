@@ -104,7 +104,7 @@ that used to get the page.
 | `plain_error` | `fetch_dest_non_document` | `Sec-Fetch-Mode` is `cors` or `no-cors` and `Sec-Fetch-Dest` is present and not `document` |
 | `plain_error` | `accept_not_html` | `Accept` is present without `text/html` or `*/*` |
 | `plain_error` | `prefetch` | `Sec-Purpose` or `Purpose` contains `prefetch` or `prerender`. A failed prefetch is dropped and the browser's real navigation gets the page |
-| `plain_error` | `script_marked` | `X-Requested-With: XMLHttpRequest` (case ignored; an Android WebView's app-name value does not count), or `Sec-Fetch-Dest` is `script`, `style`, `image`, `font` or `empty` |
+| `plain_error` | `script_marked` | `X-Requested-With: XMLHttpRequest` (case ignored; an Android WebView's app-name value does not count), or `Sec-Fetch-Dest` is `script`, `style`, `image`, `font` or `empty`. Never a navigation: with `Sec-Fetch-Mode: navigate` or `Sec-Fetch-Dest` `document`, `iframe` or `frame`, the page wins, since a proxy or extension can add the marker to every request |
 | `plain_error` | `same_site` | `Sec-Fetch-Site` is `same-origin` or `same-site`, `Sec-Fetch-Dest` is present and not `document`, `iframe` or `frame`, and `Sec-Fetch-Mode` is not `navigate` (a frame keeps the page, so a visitor can solve it there) |
 | `page` | `head` | HEAD |
 | `page` | `no_fetch_metadata` | No `Sec-Fetch-Mode`, `-Dest` or `-Site` |
