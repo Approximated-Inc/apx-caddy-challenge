@@ -64,10 +64,15 @@ var answerCases = []struct {
 	{"json client without fetch metadata", "GET", map[string]string{"Accept": "application/json"}, false, answerPlainError, answerReasonAcceptNotHTML},
 	// plain error: the newer rules
 	{"prefetch of a document", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prefetch", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "none"}, false, answerPlainError, answerReasonPrefetch},
-	{"prerender", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prefetch;prerender", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"}, false, answerPlainError, answerReasonPrefetch},
+	{"prerendered document keeps the page", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prefetch;prerender", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonPrerender},
+	{"iframe inside a prerendered page keeps the page", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prefetch;prerender", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonPrerender},
+	{"XHR-marked iframe inside a prerendered page keeps the page", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prefetch;prerender", "X-Requested-With": "XMLHttpRequest", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonPrerender},
+	{"same-origin worker inside a prerendered page keeps the page", "GET", map[string]string{"Accept": "*/*", "Sec-Purpose": "prefetch;prerender", "Sec-Fetch-Mode": "same-origin", "Sec-Fetch-Dest": "worker", "Sec-Fetch-Site": "same-origin"}, true, answerPage, answerReasonPrerender},
+	{"cross-site fetch inside a prerendered page keeps the older rule", "GET", map[string]string{"Accept": "*/*", "Sec-Purpose": "prefetch;prerender", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty", "Sec-Fetch-Site": "cross-site"}, false, answerPlainError, answerReasonFetchDestNonDocument},
 	{"legacy Purpose prefetch", "GET", map[string]string{"Accept": "text/html", "Purpose": "Prefetch"}, false, answerPlainError, answerReasonPrefetch},
-	{"prerender without prefetch", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prerender", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"}, false, answerPlainError, answerReasonPrefetch},
-	{"legacy Purpose prerender", "GET", map[string]string{"Accept": "text/html", "Purpose": "PRERENDER"}, false, answerPlainError, answerReasonPrefetch},
+	{"prerender without prefetch keeps the page", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prerender", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonPrerender},
+	{"legacy Purpose prerender keeps the page", "GET", map[string]string{"Accept": "text/html", "Purpose": "PRERENDER"}, false, answerPage, answerReasonPrerender},
+	{"pure prefetch of a same-origin iframe", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prefetch", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"}, false, answerPlainError, answerReasonPrefetch},
 	{"forged prefetch on a navigation", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "x-prefetch-y", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, true, answerPlainError, answerReasonPrefetch},
 	{"jQuery XHR asking for html", "GET", map[string]string{"Accept": "text/html, */*; q=0.01", "X-Requested-With": "XMLHttpRequest"}, false, answerPlainError, answerReasonScriptMarked},
 	{"XHR marker any case", "POST", map[string]string{"Accept": "*/*", "X-Requested-With": "xmlhttprequest", "Sec-Fetch-Mode": "same-origin", "Sec-Fetch-Site": "same-origin"}, false, answerPlainError, answerReasonScriptMarked},
@@ -117,7 +122,7 @@ func TestChallengeAnswers(t *testing.T) {
 			require.Equal(t, r.Header.Get("Sec-Fetch-Dest"), vars[fetchDestVarKey])
 			require.Equal(t, r.Header.Get("Sec-Fetch-Site"), vars[fetchSiteVarKey])
 			wantPrefetch := "false"
-			if tc.reason == answerReasonPrefetch {
+			if tc.reason == answerReasonPrefetch || tc.reason == answerReasonPrerender || r.Header.Get("Sec-Purpose") != "" {
 				wantPrefetch = "true"
 			}
 			require.Equal(t, wantPrefetch, vars[prefetchVarKey])

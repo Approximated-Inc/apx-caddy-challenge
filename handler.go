@@ -495,6 +495,13 @@ func isPrefetch(r *http.Request) bool {
 	return speculative(r.Header.Get("Sec-Purpose")) || speculative(r.Header.Get("Purpose"))
 }
 
+// isPrerender reports a prerender (Sec-Purpose: prefetch;prerender, or
+// prerender in either header, case ignored), which keeps the page.
+func isPrerender(r *http.Request) bool {
+	return strings.Contains(strings.ToLower(r.Header.Get("Sec-Purpose")), "prerender") ||
+		strings.Contains(strings.ToLower(r.Header.Get("Purpose")), "prerender")
+}
+
 func speculative(v string) bool {
 	v = strings.ToLower(v)
 	return strings.Contains(v, "prefetch") || strings.Contains(v, "prerender")

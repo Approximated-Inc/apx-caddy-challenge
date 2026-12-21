@@ -95,7 +95,8 @@ The three raw headers are client-supplied, so each is cut at 32 bytes and
 any byte outside visible ASCII becomes `?`. A pass or a verify outcome
 clears all six vars.
 
-The plain error goes to the first rule that matches, in this order. The
+The plain error goes to the first rule that matches, in this order (a
+prerender keeps the page before the newer rules are checked). The
 first two predate the reason, so a later reason always marks a request
 that used to get the page.
 
@@ -103,9 +104,10 @@ that used to get the page.
 |---|---|---|
 | `plain_error` | `fetch_dest_non_document` | `Sec-Fetch-Mode` is `cors` or `no-cors` and `Sec-Fetch-Dest` is present and not `document` |
 | `plain_error` | `accept_not_html` | `Accept` is present without `text/html` or `*/*` |
-| `plain_error` | `prefetch` | `Sec-Purpose` or `Purpose` contains `prefetch` or `prerender`. A failed prefetch is dropped and the browser's real navigation gets the page |
+| `plain_error` | `prefetch` | A pure prefetch: `Sec-Purpose` or `Purpose` contains `prefetch` and neither contains `prerender`. Chrome drops a non-2xx prefetch, and the browser's real navigation gets the page |
 | `plain_error` | `script_marked` | `X-Requested-With: XMLHttpRequest` (case ignored; an Android WebView's app-name value does not count), or `Sec-Fetch-Dest` is `script`, `style`, `image`, `font` or `empty`. Never a navigation: with `Sec-Fetch-Mode: navigate` or `Sec-Fetch-Dest` `document`, `iframe` or `frame`, the page wins, since a proxy or extension can add the marker to every request |
 | `plain_error` | `same_site` | `Sec-Fetch-Site` is `same-origin` or `same-site`, `Sec-Fetch-Dest` is present and not `document`, `iframe` or `frame`, and `Sec-Fetch-Mode` is not `navigate` (a frame keeps the page, so a visitor can solve it there) |
+| `page` | `prerender` | `Sec-Purpose` or `Purpose` contains `prerender` (checked after the two older plain-error rules, before the newer ones). Chrome activates a prerendered page without refetching its frames, so a 429 to a frame inside it would be what the visitor sees. Recorded `issued`/`other` |
 | `page` | `head` | HEAD |
 | `page` | `no_fetch_metadata` | No `Sec-Fetch-Mode`, `-Dest` or `-Site` |
 | `page` | `navigate_document` | `Sec-Fetch-Dest: document`, or `Sec-Fetch-Mode: navigate` without a destination |

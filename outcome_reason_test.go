@@ -259,9 +259,7 @@ func TestRollingRenewalKeepsFallbackProvenance(t *testing.T) {
 func TestPrefetchGetsThePlainError(t *testing.T) {
 	for _, hdr := range []map[string]string{
 		{"Sec-Purpose": "prefetch"},
-		{"Sec-Purpose": "prefetch;prerender"},
 		{"Purpose": "prefetch"},
-		{"Sec-Purpose": "prerender"},
 	} {
 		r := browserReq("/next")
 		r.Header.Set("Sec-Fetch-Dest", "document")
@@ -274,6 +272,27 @@ func TestPrefetchGetsThePlainError(t *testing.T) {
 		// A prefetch got the page before, so it keeps issued_other.
 		require.Equal(t, "issued", outcome)
 		require.Equal(t, reasonOther, reason, "%v", hdr)
+	}
+}
+
+// A prerender keeps the page, recorded issued_other: it may never be shown.
+func TestPrerenderKeepsThePage(t *testing.T) {
+	for _, hdr := range []map[string]string{
+		{"Sec-Purpose": "prefetch;prerender"},
+		{"Sec-Purpose": "prerender"},
+		{"Purpose": "prerender"},
+	} {
+		r := browserReq("/next")
+		r.Header.Set("Sec-Fetch-Dest", "document")
+		r.Header.Set("Sec-Fetch-Mode", "navigate")
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		require.Equal(t, http.StatusOK, serveReq(t, newHandler(), r).Code)
+		outcome, reason := outcomeAndReason(r)
+		require.Equal(t, "issued", outcome)
+		require.Equal(t, reasonOther, reason, "%v", hdr)
+		require.Equal(t, answerReasonPrerender, caddyhttp.GetVar(r.Context(), answerReasonVarKey))
 	}
 }
 

@@ -38,10 +38,11 @@ const (
 	// plain_error
 	answerReasonFetchDestNonDocument = "fetch_dest_non_document" // Sec-Fetch-Mode cors or no-cors, Sec-Fetch-Dest present and not document
 	answerReasonAcceptNotHTML        = "accept_not_html"         // Accept present, without text/html or */*
-	answerReasonPrefetch             = "prefetch"                // Sec-Purpose or Purpose contains prefetch or prerender
+	answerReasonPrefetch             = "prefetch"                // Sec-Purpose or Purpose contains prefetch, and neither contains prerender
 	answerReasonScriptMarked         = "script_marked"           // X-Requested-With: XMLHttpRequest, or Sec-Fetch-Dest script|style|image|font|empty; never a navigation
 	answerReasonSameSite             = "same_site"               // Sec-Fetch-Site same-origin or same-site, Sec-Fetch-Dest present and not document, not a frame
 	// page
+	answerReasonPrerender        = "prerender"         // Sec-Purpose or Purpose contains prerender (checked after the two older plain-error rules)
 	answerReasonHead             = "head"              // HEAD request
 	answerReasonNoFetchMetadata  = "no_fetch_metadata" // no Sec-Fetch-Mode, -Dest or -Site
 	answerReasonNavigateDocument = "navigate_document" // Sec-Fetch-Dest document, or Sec-Fetch-Mode navigate without a nested destination
@@ -102,8 +103,14 @@ func classifyChallenge(r *http.Request) challengeAnswer {
 	if accept := r.Header.Get("Accept"); accept != "" && !strings.Contains(accept, "text/html") && !strings.Contains(accept, "*/*") {
 		return challengeAnswer{true, answerReasonAcceptNotHTML}
 	}
-	// Speculative loads: the browser makes a real navigation if the prefetch
-	// or prerender fails, and that one gets the page.
+	// A prerender keeps the page. Chrome activates a prerendered page without
+	// refetching its frames, so a 429 to a frame inside it would be what the
+	// visitor sees, with no challenge to solve.
+	if isPrerender(r) {
+		return challengeAnswer{false, answerReasonPrerender}
+	}
+	// A pure prefetch: Chrome drops a non-2xx prefetch and makes the real
+	// navigation, and that one gets the page.
 	if isPrefetch(r) {
 		return challengeAnswer{true, answerReasonPrefetch}
 	}
