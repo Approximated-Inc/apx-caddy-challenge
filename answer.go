@@ -9,16 +9,17 @@ import (
 
 // Request vars that say which answer a challenged request got and why. They
 // sit beside apx_challenge_outcome, apx_challenge_reason and
-// apx_challenge_source and never change them: the plain error still records
-// failed/api and the page issued/document or issued/other, so the stored
-// outcomes stay closed.
+// apx_challenge_source and add no value to them: the page records
+// issued/document or issued/other, the plain error failed/api for the two
+// older rules and issued/other for the newer ones (divertedReason), so the
+// stored outcomes stay closed.
 const (
 	answerVarKey       = "apx_challenge_answer"        // page | plain_error | stream_error
 	answerReasonVarKey = "apx_challenge_answer_reason" // one of the answerReason* values
 	fetchModeVarKey    = "apx_challenge_fetch_mode"    // raw Sec-Fetch-Mode, sanitized, "" when absent
 	fetchDestVarKey    = "apx_challenge_fetch_dest"    // raw Sec-Fetch-Dest, sanitized, "" when absent
 	fetchSiteVarKey    = "apx_challenge_fetch_site"    // raw Sec-Fetch-Site, sanitized, "" when absent
-	prefetchVarKey     = "apx_challenge_prefetch"      // "true" when Sec-Purpose or Purpose names prefetch, else "false"
+	prefetchVarKey     = "apx_challenge_prefetch"      // "true" when Sec-Purpose or Purpose names prefetch or prerender, else "false"
 )
 
 // The answers a challenged request can get. None reaches the origin.
@@ -37,14 +38,14 @@ const (
 	// plain_error
 	answerReasonFetchDestNonDocument = "fetch_dest_non_document" // Sec-Fetch-Mode cors or no-cors, Sec-Fetch-Dest present and not document
 	answerReasonAcceptNotHTML        = "accept_not_html"         // Accept present, without text/html or */*
-	answerReasonPrefetch             = "prefetch"                // Sec-Purpose or Purpose contains prefetch (prefetch and prerender)
+	answerReasonPrefetch             = "prefetch"                // Sec-Purpose or Purpose contains prefetch or prerender
 	answerReasonScriptMarked         = "script_marked"           // X-Requested-With: XMLHttpRequest, or Sec-Fetch-Dest script|style|image|font|empty
-	answerReasonSameSite             = "same_site"               // Sec-Fetch-Site same-origin or same-site, Sec-Fetch-Dest present and not document, not a navigation
+	answerReasonSameSite             = "same_site"               // Sec-Fetch-Site same-origin or same-site, Sec-Fetch-Dest present and not document, not a frame
 	// page
 	answerReasonHead             = "head"              // HEAD request
 	answerReasonNoFetchMetadata  = "no_fetch_metadata" // no Sec-Fetch-Mode, -Dest or -Site
 	answerReasonNavigateDocument = "navigate_document" // Sec-Fetch-Dest document, or Sec-Fetch-Mode navigate without a nested destination
-	answerReasonNavigateNested   = "navigate_nested"   // Sec-Fetch-Mode navigate into a frame (iframe, frame, embed, object, ...)
+	answerReasonNavigateNested   = "navigate_nested"   // a frame: Sec-Fetch-Dest iframe or frame, or Sec-Fetch-Mode navigate to another destination (embed, object, ...)
 	answerReasonOther            = "other"             // anything else that keeps the page
 	// stream_error
 	answerReasonStream = "websocket_sse"
@@ -58,6 +59,22 @@ const fetchMetadataMaxBytes = 32
 // scriptMarkedDests are Sec-Fetch-Dest values no browser renders as a page.
 var scriptMarkedDests = map[string]bool{
 	"script": true, "style": true, "image": true, "font": true, "empty": true,
+}
+
+// frameDests are Sec-Fetch-Dest values of a navigation into a frame.
+var frameDests = map[string]bool{"iframe": true, "frame": true}
+
+// divertedReason reports a plain-error reason added with the answer vars.
+// Those requests got the page before, so they keep the outcome a page
+// records (issued/other, stored issued_other, request_event disposition
+// challenge_issued) and never count as a challenge failure. The two older
+// rules keep failed/api (stored not_shown_api).
+func divertedReason(reason string) bool {
+	switch reason {
+	case answerReasonPrefetch, answerReasonScriptMarked, answerReasonSameSite:
+		return true
+	}
+	return false
 }
 
 // challengeAnswer is the answer a challenged request without a valid pass
@@ -93,10 +110,10 @@ func classifyChallenge(r *http.Request) challengeAnswer {
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Requested-With")), "XMLHttpRequest") || scriptMarkedDests[dest] {
 		return challengeAnswer{true, answerReasonScriptMarked}
 	}
-	// Same-site sub-requests. A navigation into a frame keeps the page: a
-	// visitor can solve it there, and a frame on a path-scoped challenge
-	// would otherwise never clear.
-	if (site == "same-origin" || site == "same-site") && subresource && mode != "navigate" {
+	// Same-site sub-requests. A frame keeps the page, by destination or by
+	// navigation mode, whichever is present: a visitor can solve it there,
+	// and a frame on a path-scoped challenge would otherwise never clear.
+	if (site == "same-origin" || site == "same-site") && subresource && !frameDests[dest] && mode != "navigate" {
 		return challengeAnswer{true, answerReasonSameSite}
 	}
 
@@ -107,7 +124,7 @@ func classifyChallenge(r *http.Request) challengeAnswer {
 		return challengeAnswer{false, answerReasonNoFetchMetadata}
 	case dest == "document" || (mode == "navigate" && dest == ""):
 		return challengeAnswer{false, answerReasonNavigateDocument}
-	case mode == "navigate":
+	case mode == "navigate" || frameDests[dest]:
 		return challengeAnswer{false, answerReasonNavigateNested}
 	default:
 		return challengeAnswer{false, answerReasonOther}

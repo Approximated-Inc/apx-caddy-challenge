@@ -13,6 +13,10 @@ import (
 
 const plainErrorBody = `{"error":"challenge_required","retry_after":30}`
 
+// wantVary is written out, not taken from challengeVary, so a shortened
+// production value fails.
+const wantVary = "Accept, Sec-Fetch-Mode, Sec-Fetch-Dest, Sec-Fetch-Site, Sec-Purpose, Purpose, X-Requested-With"
+
 // trackingNext fails the test's assertions if the challenge handler ever
 // forwards: a challenged request must never reach the origin.
 func trackingNext(called *bool) caddyhttp.Handler {
@@ -62,6 +66,8 @@ var answerCases = []struct {
 	{"prefetch of a document", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prefetch", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "none"}, false, answerPlainError, answerReasonPrefetch},
 	{"prerender", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prefetch;prerender", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"}, false, answerPlainError, answerReasonPrefetch},
 	{"legacy Purpose prefetch", "GET", map[string]string{"Accept": "text/html", "Purpose": "Prefetch"}, false, answerPlainError, answerReasonPrefetch},
+	{"prerender without prefetch", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prerender", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"}, false, answerPlainError, answerReasonPrefetch},
+	{"legacy Purpose prerender", "GET", map[string]string{"Accept": "text/html", "Purpose": "PRERENDER"}, false, answerPlainError, answerReasonPrefetch},
 	{"forged prefetch on a navigation", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "x-prefetch-y", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, true, answerPlainError, answerReasonPrefetch},
 	{"jQuery XHR asking for html", "GET", map[string]string{"Accept": "text/html, */*; q=0.01", "X-Requested-With": "XMLHttpRequest"}, false, answerPlainError, answerReasonScriptMarked},
 	{"XHR marker any case", "POST", map[string]string{"Accept": "*/*", "X-Requested-With": "xmlhttprequest", "Sec-Fetch-Mode": "same-origin", "Sec-Fetch-Site": "same-origin"}, false, answerPlainError, answerReasonScriptMarked},
@@ -77,6 +83,9 @@ var answerCases = []struct {
 	{"same-origin link click", "GET", map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonNavigateDocument},
 	{"navigation without a dest", "GET", map[string]string{"Accept": "*/*", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site"}, false, answerPage, answerReasonNavigateDocument},
 	{"same-origin iframe keeps the page", "GET", map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonNavigateNested},
+	{"same-origin iframe without a mode", "GET", map[string]string{"Accept": "text/html", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonNavigateNested},
+	{"same-site frame with an odd mode", "GET", map[string]string{"Accept": "*/*", "Sec-Fetch-Mode": "same-origin", "Sec-Fetch-Dest": "frame", "Sec-Fetch-Site": "same-site"}, true, answerPage, answerReasonNavigateNested},
+	{"same-origin embed navigation", "GET", map[string]string{"Accept": "*/*", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "embed", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonNavigateNested},
 	{"HEAD", "HEAD", map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, false, answerPage, answerReasonHead},
 	{"no fetch metadata, html", "GET", map[string]string{"Accept": "text/html"}, false, answerPage, answerReasonNoFetchMetadata},
 	{"no fetch metadata, accept anything", "GET", map[string]string{"Accept": "*/*"}, false, answerPage, answerReasonNoFetchMetadata},
@@ -112,25 +121,34 @@ func TestChallengeAnswers(t *testing.T) {
 			require.Equal(t, sourceUnknown, caddyhttp.GetVar(r.Context(), sourceVarKey))
 
 			outcome, reason := outcomeAndReason(r)
+			// The headers as written with the status, not the recorder's live map.
+			written := w.Result().Header
 			switch tc.answer {
 			case answerPlainError:
 				// Status, body and content type are the plain error's own.
 				require.Equal(t, http.StatusTooManyRequests, w.Code)
 				require.Equal(t, plainErrorBody, w.Body.String())
-				require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+				require.Equal(t, "application/json", written.Get("Content-Type"))
 				// Never storable, and never served for the page's request.
-				require.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
-				require.Equal(t, challengeVary, w.Header().Get("Vary"))
+				require.Equal(t, "private, no-store", written.Get("Cache-Control"))
+				require.Equal(t, wantVary, written.Get("Vary"))
 				// No token, no fallback cookie, no pass.
 				require.Empty(t, w.Result().Cookies())
-				// Recorded as before the answer reason existed: stored not_shown_api.
-				require.Equal(t, "failed", outcome)
-				require.Equal(t, reasonAPI, reason)
+				switch tc.reason {
+				case answerReasonFetchDestNonDocument, answerReasonAcceptNotHTML:
+					// As before the answer reason existed: stored not_shown_api.
+					require.Equal(t, "failed", outcome)
+					require.Equal(t, reasonAPI, reason)
+				default:
+					// Got the page before: keeps issued_other, never a failure.
+					require.Equal(t, "issued", outcome)
+					require.Equal(t, reasonOther, reason)
+				}
 			case answerPage:
 				require.Equal(t, http.StatusOK, w.Code)
 				require.Contains(t, w.Body.String(), "apx-challenge")
-				require.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
-				require.Equal(t, challengeVary, w.Header().Get("Vary"))
+				require.Equal(t, "private, no-store", written.Get("Cache-Control"))
+				require.Equal(t, wantVary, written.Get("Vary"))
 				require.Equal(t, "issued", outcome)
 				require.Contains(t, []any{reasonDocument, reasonOther}, reason)
 			case answerStreamError:
@@ -196,8 +214,16 @@ func TestForgedHeadersWithBadCookieNeverForward(t *testing.T) {
 // answer: the answer vars belong to denials only.
 func TestPassRecordsNoAnswer(t *testing.T) {
 	r := challengeReq("GET", map[string]string{"X-Requested-With": "XMLHttpRequest", "Sec-Fetch-Dest": "empty", "Sec-Fetch-Site": "same-origin"})
-	caddyhttp.SetVar(r.Context(), answerVarKey, answerPlainError) // left by an earlier handler
+	// Left by an earlier handler in the same request.
+	caddyhttp.SetVar(r.Context(), answerVarKey, answerPlainError)
 	caddyhttp.SetVar(r.Context(), answerReasonVarKey, answerReasonScriptMarked)
+	caddyhttp.SetVar(r.Context(), fetchModeVarKey, "cors")
+	caddyhttp.SetVar(r.Context(), fetchDestVarKey, "empty")
+	caddyhttp.SetVar(r.Context(), fetchSiteVarKey, "same-origin")
+	caddyhttp.SetVar(r.Context(), prefetchVarKey, "true")
+	for k, v := range answerVars(r) {
+		require.NotNil(t, v, "seeded %s", k)
+	}
 	r.AddCookie(&http.Cookie{Name: CookieName, Value: IssueCookie("h-secret", "203.0.113.5", timeNowPlus10())})
 	var forwarded bool
 	w := httptest.NewRecorder()

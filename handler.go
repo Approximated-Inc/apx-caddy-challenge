@@ -237,9 +237,13 @@ func (h *ChallengeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, nex
 	}
 	ans := classifyChallenge(r)
 	if ans.plain {
-		// Recorded as failed/api (stored not_shown_api), like every plain
-		// error before the answer reason existed.
-		setOutcomeReason(r, "failed", reasonAPI, src)
+		if divertedReason(ans.reason) {
+			// Got the page before: keeps a page's issued/other.
+			setOutcomeReason(r, "issued", reasonOther, src)
+		} else {
+			// Recorded as failed/api (stored not_shown_api), as before.
+			setOutcomeReason(r, "failed", reasonAPI, src)
+		}
 		setAnswer(r, answerPlainError, ans.reason)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "private, no-store")
@@ -484,11 +488,16 @@ func safeReturn(ret string) string {
 }
 
 // isPrefetch reports a speculative fetch (Sec-Purpose: prefetch, possibly
-// with prerender, or the older Purpose: prefetch) that the visitor may never
-// see. Either header counts when it contains prefetch, case ignored.
+// with prerender, or prerender alone, or the older Purpose: prefetch) that
+// the visitor may never see. Either header counts when it contains prefetch
+// or prerender, case ignored.
 func isPrefetch(r *http.Request) bool {
-	return strings.Contains(strings.ToLower(r.Header.Get("Sec-Purpose")), "prefetch") ||
-		strings.Contains(strings.ToLower(r.Header.Get("Purpose")), "prefetch")
+	return speculative(r.Header.Get("Sec-Purpose")) || speculative(r.Header.Get("Purpose"))
+}
+
+func speculative(v string) bool {
+	v = strings.ToLower(v)
+	return strings.Contains(v, "prefetch") || strings.Contains(v, "prerender")
 }
 
 func isWebSocketOrSSE(r *http.Request) bool {

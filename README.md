@@ -47,8 +47,8 @@ the reason.
 | Outcome | Reason | When |
 |---|---|---|
 | `issued` | `document` | Page served to a request that is not HEAD and has `Sec-Fetch-Dest: document` or an `Accept` containing `text/html` (the fallback's document test) |
-| `issued` | `other` | Page served to anything else, for example HEAD or `Accept: */*` |
-| `failed` | `api` | 429 plain error to a background request: no page shown (every `plain_error` answer below) |
+| `issued` | `other` | Page served to anything else, for example HEAD or `Accept: */*`; also the 429 plain error for the newer answer reasons (`prefetch`, `script_marked`, `same_site`), which got this page before |
+| `failed` | `api` | 429 plain error under the two older rules (`fetch_dest_non_document`, `accept_not_html`): no page shown |
 | `failed` | `stream` | 503 to WebSocket or SSE: no page shown |
 | `failed` | `token` | Verify: token missing, malformed or not signed by this cluster (also the fallback token) |
 | `failed` | `expired` | Verify: authentic token past its life (5 minutes, or 10 for the fallback token) |
@@ -72,9 +72,15 @@ cookie minted by an older image, are treated as solved.
 
 A request without a valid pass cookie gets one of three answers, and none
 reaches the origin. The handler records which, and why, in request vars
-beside the outcome. They never change `apx_challenge_outcome` or
-`apx_challenge_reason`: every plain error is still `failed`/`api` (stored
-`not_shown_api`) and every page `issued`/`document` or `issued`/`other`.
+beside the outcome. They add no value to `apx_challenge_outcome` or
+`apx_challenge_reason`. A page records `issued`/`document` or
+`issued`/`other`. A plain error under the two older rules records
+`failed`/`api` (stored `not_shown_api`, request_event disposition
+`challenge_failed`), as before. A plain error under a newer rule records
+`issued`/`other` (stored `issued_other`, disposition `challenge_issued`),
+which is what those requests recorded when they got the page, so the move
+never raises a challenge failure count. The response guard route
+intercepts only a 200, so it leaves these 429s alone.
 
 | Var | Values |
 |---|---|
@@ -83,7 +89,7 @@ beside the outcome. They never change `apx_challenge_outcome` or
 | `apx_challenge_fetch_mode` | raw `Sec-Fetch-Mode`, `""` when absent |
 | `apx_challenge_fetch_dest` | raw `Sec-Fetch-Dest`, `""` when absent |
 | `apx_challenge_fetch_site` | raw `Sec-Fetch-Site`, `""` when absent |
-| `apx_challenge_prefetch` | `true` when `Sec-Purpose` or `Purpose` contains `prefetch` (case ignored), else `false` |
+| `apx_challenge_prefetch` | `true` when `Sec-Purpose` or `Purpose` contains `prefetch` or `prerender` (case ignored), else `false` |
 
 The three raw headers are client-supplied, so each is cut at 32 bytes and
 any byte outside visible ASCII becomes `?`. A pass or a verify outcome
@@ -97,19 +103,22 @@ that used to get the page.
 |---|---|---|
 | `plain_error` | `fetch_dest_non_document` | `Sec-Fetch-Mode` is `cors` or `no-cors` and `Sec-Fetch-Dest` is present and not `document` |
 | `plain_error` | `accept_not_html` | `Accept` is present without `text/html` or `*/*` |
-| `plain_error` | `prefetch` | `Sec-Purpose` or `Purpose` contains `prefetch` (prefetch and prerender). A failed prefetch is dropped and the browser's real navigation gets the page |
+| `plain_error` | `prefetch` | `Sec-Purpose` or `Purpose` contains `prefetch` or `prerender`. A failed prefetch is dropped and the browser's real navigation gets the page |
 | `plain_error` | `script_marked` | `X-Requested-With: XMLHttpRequest` (case ignored; an Android WebView's app-name value does not count), or `Sec-Fetch-Dest` is `script`, `style`, `image`, `font` or `empty` |
-| `plain_error` | `same_site` | `Sec-Fetch-Site` is `same-origin` or `same-site`, `Sec-Fetch-Dest` is present and not `document`, and `Sec-Fetch-Mode` is not `navigate` (a frame keeps the page, so a visitor can solve it there) |
+| `plain_error` | `same_site` | `Sec-Fetch-Site` is `same-origin` or `same-site`, `Sec-Fetch-Dest` is present and not `document`, `iframe` or `frame`, and `Sec-Fetch-Mode` is not `navigate` (a frame keeps the page, so a visitor can solve it there) |
 | `page` | `head` | HEAD |
 | `page` | `no_fetch_metadata` | No `Sec-Fetch-Mode`, `-Dest` or `-Site` |
 | `page` | `navigate_document` | `Sec-Fetch-Dest: document`, or `Sec-Fetch-Mode: navigate` without a destination |
-| `page` | `navigate_nested` | `Sec-Fetch-Mode: navigate` into a frame (`iframe`, `frame`, `embed`, `object`, ...) |
+| `page` | `navigate_nested` | A frame: `Sec-Fetch-Dest` `iframe` or `frame` whatever the mode, or `Sec-Fetch-Mode: navigate` to another destination (`embed`, `object`, ...) |
 | `page` | `other` | Anything else |
 | `stream_error` | `websocket_sse` | WebSocket upgrade or `Accept: text/event-stream` |
 
 Headers only choose between denials. A forged header earns a client the
 plain error at most: no challenge token, no fallback cookie, no recorded
-page issue and no pass. A client could already get the plain error before
+page issue and no pass. A forged newer-rule header records `issued_other`,
+which is never a signal. That can move a request out of `issued_document`
+(the "ignored" signal), but the older rules already let any client do the
+same by forging `Sec-Fetch-Mode: cors`. A client could already get the plain error before
 these rules by sending `Sec-Fetch-Mode: cors` with any non-document
 `Sec-Fetch-Dest`, so the newer rules open nothing new. Both the page and the
 plain error carry `Cache-Control: private, no-store` and a `Vary` naming

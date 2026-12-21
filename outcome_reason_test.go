@@ -261,6 +261,7 @@ func TestPrefetchGetsThePlainError(t *testing.T) {
 		{"Sec-Purpose": "prefetch"},
 		{"Sec-Purpose": "prefetch;prerender"},
 		{"Purpose": "prefetch"},
+		{"Sec-Purpose": "prerender"},
 	} {
 		r := browserReq("/next")
 		r.Header.Set("Sec-Fetch-Dest", "document")
@@ -270,8 +271,9 @@ func TestPrefetchGetsThePlainError(t *testing.T) {
 		}
 		require.Equal(t, http.StatusTooManyRequests, serveReq(t, newHandler(), r).Code)
 		outcome, reason := outcomeAndReason(r)
-		require.Equal(t, "failed", outcome)
-		require.Equal(t, reasonAPI, reason, "%v", hdr)
+		// A prefetch got the page before, so it keeps issued_other.
+		require.Equal(t, "issued", outcome)
+		require.Equal(t, reasonOther, reason, "%v", hdr)
 	}
 }
 
