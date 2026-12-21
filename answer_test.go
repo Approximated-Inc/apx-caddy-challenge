@@ -72,6 +72,8 @@ var answerCases = []struct {
 	{"legacy Purpose prefetch", "GET", map[string]string{"Accept": "text/html", "Purpose": "Prefetch"}, false, answerPlainError, answerReasonPrefetch},
 	{"prerender without prefetch keeps the page", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prerender", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonPrerender},
 	{"legacy Purpose prerender keeps the page", "GET", map[string]string{"Accept": "text/html", "Purpose": "PRERENDER"}, false, answerPage, answerReasonPrerender},
+	{"prerendered iframe with an upper-case HTML Accept keeps the page", "GET", map[string]string{"Accept": "Text/HTML", "Sec-Purpose": "prefetch;prerender", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonPrerender},
+	{"iframe with an upper-case HTML Accept keeps the page", "GET", map[string]string{"Accept": "TEXT/HTML", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"}, false, answerPage, answerReasonNavigateNested},
 	{"pure prefetch of a same-origin iframe", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "prefetch", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"}, false, answerPlainError, answerReasonPrefetch},
 	{"forged prefetch on a navigation", "GET", map[string]string{"Accept": "text/html", "Sec-Purpose": "x-prefetch-y", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, true, answerPlainError, answerReasonPrefetch},
 	{"jQuery XHR asking for html", "GET", map[string]string{"Accept": "text/html, */*; q=0.01", "X-Requested-With": "XMLHttpRequest"}, false, answerPlainError, answerReasonScriptMarked},
@@ -164,6 +166,39 @@ func TestChallengeAnswers(t *testing.T) {
 				require.Equal(t, "failed", outcome)
 				require.Equal(t, reasonStream, reason)
 			}
+		})
+	}
+}
+
+// Every Sec-Purpose and Purpose line counts: a prerender token on a second
+// line keeps the page, and a prefetch token on a second line is a prefetch.
+func TestPurposeHeadersReadEveryLine(t *testing.T) {
+	cases := []struct {
+		name   string
+		lines  map[string][]string
+		answer string
+		reason string
+	}{
+		{"prerender on the second Sec-Purpose line", map[string][]string{"Sec-Purpose": {"prefetch", "prefetch;prerender"}}, answerPage, answerReasonPrerender},
+		{"prerender in Purpose after a Sec-Purpose prefetch", map[string][]string{"Sec-Purpose": {"prefetch"}, "Purpose": {"x", "prerender"}}, answerPage, answerReasonPrerender},
+		{"prefetch on the second Sec-Purpose line", map[string][]string{"Sec-Purpose": {"anonymous-client-ip", "prefetch"}}, answerPlainError, answerReasonPrefetch},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := challengeReq("GET", map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"})
+			for k, vs := range tc.lines {
+				for _, v := range vs {
+					r.Header.Add(k, v)
+				}
+			}
+			var forwarded bool
+			w := httptest.NewRecorder()
+			require.NoError(t, newHandler().ServeHTTP(w, r, trackingNext(&forwarded)))
+			require.False(t, forwarded)
+			vars := answerVars(r)
+			require.Equal(t, tc.answer, vars[answerVarKey])
+			require.Equal(t, tc.reason, vars[answerReasonVarKey])
+			require.Equal(t, "true", vars[prefetchVarKey])
 		})
 	}
 }

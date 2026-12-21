@@ -492,19 +492,20 @@ func safeReturn(ret string) string {
 // the visitor may never see. Either header counts when it contains prefetch
 // or prerender, case ignored.
 func isPrefetch(r *http.Request) bool {
-	return speculative(r.Header.Get("Sec-Purpose")) || speculative(r.Header.Get("Purpose"))
+	v := purposeValues(r)
+	return strings.Contains(v, "prefetch") || strings.Contains(v, "prerender")
 }
 
 // isPrerender reports a prerender (Sec-Purpose: prefetch;prerender, or
 // prerender in either header, case ignored), which keeps the page.
 func isPrerender(r *http.Request) bool {
-	return strings.Contains(strings.ToLower(r.Header.Get("Sec-Purpose")), "prerender") ||
-		strings.Contains(strings.ToLower(r.Header.Get("Purpose")), "prerender")
+	return strings.Contains(purposeValues(r), "prerender")
 }
 
-func speculative(v string) bool {
-	v = strings.ToLower(v)
-	return strings.Contains(v, "prefetch") || strings.Contains(v, "prerender")
+// purposeValues is every line of Sec-Purpose and Purpose, lowercased and
+// joined, so a token on a second header line still counts.
+func purposeValues(r *http.Request) string {
+	return strings.ToLower(strings.Join(append(r.Header.Values("Sec-Purpose"), r.Header.Values("Purpose")...), ","))
 }
 
 func isWebSocketOrSSE(r *http.Request) bool {

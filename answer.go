@@ -100,7 +100,8 @@ func classifyChallenge(r *http.Request) challengeAnswer {
 	if (mode == "cors" || mode == "no-cors") && subresource {
 		return challengeAnswer{true, answerReasonFetchDestNonDocument}
 	}
-	if accept := r.Header.Get("Accept"); accept != "" && !strings.Contains(accept, "text/html") && !strings.Contains(accept, "*/*") {
+	// Media types are case-insensitive, so Text/HTML is still HTML.
+	if accept := strings.ToLower(r.Header.Get("Accept")); accept != "" && !strings.Contains(accept, "text/html") && !strings.Contains(accept, "*/*") {
 		return challengeAnswer{true, answerReasonAcceptNotHTML}
 	}
 	// A prerender keeps the page. Chrome activates a prerendered page without

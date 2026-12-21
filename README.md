@@ -89,7 +89,7 @@ intercepts only a 200, so it leaves these 429s alone.
 | `apx_challenge_fetch_mode` | raw `Sec-Fetch-Mode`, `""` when absent |
 | `apx_challenge_fetch_dest` | raw `Sec-Fetch-Dest`, `""` when absent |
 | `apx_challenge_fetch_site` | raw `Sec-Fetch-Site`, `""` when absent |
-| `apx_challenge_prefetch` | `true` when `Sec-Purpose` or `Purpose` contains `prefetch` or `prerender` (case ignored), else `false` |
+| `apx_challenge_prefetch` | `true` when any `Sec-Purpose` or `Purpose` line contains `prefetch` or `prerender` (case ignored), else `false` |
 
 The three raw headers are client-supplied, so each is cut at 32 bytes and
 any byte outside visible ASCII becomes `?`. A pass or a verify outcome
@@ -103,7 +103,7 @@ that used to get the page.
 | Answer | Reason | When |
 |---|---|---|
 | `plain_error` | `fetch_dest_non_document` | `Sec-Fetch-Mode` is `cors` or `no-cors` and `Sec-Fetch-Dest` is present and not `document` |
-| `plain_error` | `accept_not_html` | `Accept` is present without `text/html` or `*/*` |
+| `plain_error` | `accept_not_html` | `Accept` is present without `text/html` or `*/*` (case ignored) |
 | `plain_error` | `prefetch` | A pure prefetch: `Sec-Purpose` or `Purpose` contains `prefetch` and neither contains `prerender`. Chrome drops a non-2xx prefetch, and the browser's real navigation gets the page |
 | `plain_error` | `script_marked` | `X-Requested-With: XMLHttpRequest` (case ignored; an Android WebView's app-name value does not count), or `Sec-Fetch-Dest` is `script`, `style`, `image`, `font` or `empty`. Never a navigation: with `Sec-Fetch-Mode: navigate` or `Sec-Fetch-Dest` `document`, `iframe` or `frame`, the page wins, since a proxy or extension can add the marker to every request |
 | `plain_error` | `same_site` | `Sec-Fetch-Site` is `same-origin` or `same-site`, `Sec-Fetch-Dest` is present and not `document`, `iframe` or `frame`, and `Sec-Fetch-Mode` is not `navigate` (a frame keeps the page, so a visitor can solve it there) |
